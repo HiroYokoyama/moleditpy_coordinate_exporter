@@ -1,0 +1,19 @@
+{
+  "source": "coordinate_exporter/__init__.py",
+  "title": "Coordinate Exporter",
+  "package": "coordinate_exporter",
+  "archive": "coordinate_exporter_{version}.zip",
+  "assets": [
+    "coordinate_exporter_{version}.zip"
+  ],
+  "include": [
+    "README.md",
+    "LICENSE",
+    "COPYING",
+    "LICENSING.md"
+  ],
+  "exclude": [
+    "*/__pycache__/*",
+    "*/.git/*"
+  ]
+}

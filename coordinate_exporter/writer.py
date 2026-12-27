@@ -33,44 +33,21 @@ def _fixed(value, decimals):
 
 
 def _join(rows, separator):
-    """The lines of *rows* of cells (text, whether a mark replaces the separator after it).
-
-    Aligned columns have the numbers to the right.
-    """
-    aligned = separator == "spaces"
-    glue = {"tab": "\t", "comma": ",", "semicolon": ";", "space": " "}.get(
-        separator, "  "
-    )
-    widths = [0] * max(map(len, rows))
-    for row in rows if aligned else ():
-        for n, (text, _) in enumerate(row):
-            widths[n] = max(widths[n], len(text))
-    lines = []
-    for row in rows:
-        line = ""
-        for n, (text, marked) in enumerate(row):
-            line += text.rjust(widths[n]) if n else text.ljust(widths[n])
-            if n + 1 < len(row):
-                line += (" " if aligned else "") if marked else glue
-        lines.append(line.rstrip())
-    return lines
-
-
-def _with_marks(cells):
-    """Cells for _join of [(column, text)], with the marks put on their neighbours."""
-    result, before = [], ""
-    for column, text in cells:
-        if not column.startswith(layouts.MARK):
-            result.append((before + text, False))
-            before = ""
-        elif text in layouts.OPENING or not result:
-            before += text
-        else:
-            last, marked = result[-1]
-            result[-1] = (last + text, marked or text in layouts.MARKS)
-    if before and result:
-        result[-1] = (result[-1][0] + before, result[-1][1])
-    return result
+    """The lines of *rows* of cells; aligned columns have the numbers to the right."""
+    glue = layouts.SEPARATORS[separator][1]
+    if separator != "spaces":
+        return [glue.join(row) for row in rows]
+    widths = [
+        max(len(row[n]) for row in rows if len(row) > n)
+        for n in range(max(map(len, rows)))
+    ]
+    return [
+        glue.join(
+            cell.rjust(width) if n else cell.ljust(width)
+            for n, (cell, width) in enumerate(zip(row, widths))
+        ).rstrip()
+        for row in rows
+    ]
 
 
 def formula(atoms):
@@ -135,7 +112,7 @@ def render(atoms, layout, bonds=None, references=None):
     layout, bonds = layouts.sanitize(layout), bonds or {}
     if not atoms:
         raise ValueError("No atoms are selected for the output.")
-    if all(x.startswith(layouts.MARK) for x in layout["columns"]):
+    if not layout["columns"]:
         raise ValueError("Add at least one column.")
     decimals = layout["decimals"]
     scale = 1 / BOHR if layout["unit"] == "bohr" else 1.0
@@ -174,8 +151,6 @@ def render(atoms, layout, bonds=None, references=None):
             negative, name = layouts.split(column)
             if column.startswith(layouts.TEXT):
                 cell = column[len(layouts.TEXT) :]
-            elif column.startswith(layouts.MARK):
-                cell = column[len(layouts.MARK) :]
             elif not present:
                 cell = _fixed(0.0, decimals) if name in layouts.INTERNAL else "0"
             elif name in values:
@@ -187,11 +162,11 @@ def render(atoms, layout, bonds=None, references=None):
                     cell = variable[0]
             else:
                 cell = cells[name]
-            row.append((column, cell))
-        rows.append(_with_marks(row))
+            row.append(cell)
+        rows.append(row)
     lines = _surround(layout["header"], atoms) + _join(rows, layout["separator"])
     if variables:
-        lines += ["", *_join([[(x, False) for x in v] for v in variables], "spaces")]
+        lines += ["", *_join(variables, "spaces")]
     lines += _surround(layout["footer"], atoms)
     signs = [layouts.split(x)[1] for x in set(layout["columns"]) if x[0] == "-"]
     if sum(x in layouts.CARTESIAN for x in signs) % 2 or "dihedral" in signs:

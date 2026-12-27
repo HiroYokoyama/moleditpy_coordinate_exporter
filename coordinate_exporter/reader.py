@@ -8,7 +8,6 @@ from . import zmatrix
 from .writer import BOHR
 
 _SECTION = re.compile(r"\s*(variables|constants)\s*:?\s*$", re.IGNORECASE)
-_SPLIT = {"spaces": None, "space": None, "tab": "\t", "comma": ",", "semicolon": ";"}
 MAX_BYTES = 50_000_000
 
 
@@ -27,34 +26,6 @@ def _symbol(cell, column, elements):
     if name in elements:
         return name
     raise ValueError(f"{cell} is not an element")
-
-
-def _cells(line, columns, separator):
-    """([cells without the marks], extra cells) of *line*, or None if marks are missing."""
-    if not any(x.startswith(layouts.MARK) for x in columns):
-        cells = [x.strip() for x in line.split(_SPLIT[separator])]
-        return cells[: len(columns)], cells[len(columns) :]
-    glue = _SPLIT[separator]
-    gap = r"\s+" if glue is None else rf"\s*{re.escape(glue)}\s*"
-    marks = {x[len(layouts.MARK) :] for x in columns if x.startswith(layouts.MARK)}
-    cell = r"([^\s" + re.escape("".join(marks) + (glue or "")) + "]+)"
-    pattern, needs_gap = r"\s*", False
-    for column in columns:
-        mark = column[len(layouts.MARK) :] if column.startswith(layouts.MARK) else ""
-        if mark and mark in layouts.CLOSING:
-            pattern += r"\s*" + re.escape(mark)
-        elif mark and mark in layouts.MARKS:
-            pattern += rf"\s*{re.escape(mark)}\s*"
-            needs_gap = False
-        else:
-            pattern += gap if needs_gap else ""
-            pattern += re.escape(mark) + r"\s*" if mark else cell
-            needs_gap = not mark
-    match = re.fullmatch(pattern + r"(\s.*)?", line)
-    if match is None:
-        return None
-    *cells, rest = match.groups()
-    return cells, (rest or "").split()
 
 
 def _finite(cell):
@@ -116,15 +87,20 @@ def parse(text, layout, elements):
             ]:
                 notes.append("Only the first structure of the file was read.")
         end = count
+    separator = layouts.SEPARATORS[layout["separator"]][1].strip(" ") or None
     rows, labels = [], {}
     for n, line in enumerate(body[:end]):
         where = f"Line {start + n + 1}: "
-        expected = [column for column, _ in layouts.row_columns(layout, n)]
-        found = _cells(line, expected, layout["separator"])
-        if found is None:
-            raise ValueError(f"{where}the separators of the preset do not fit.")
-        cells, extra = found
-        expected = [x for x in expected if not x.startswith(layouts.MARK)]
+        expected = []
+        for column, _ in layouts.row_columns(layout, n):
+            # A fixed text may hold the separator and then fills several cells.
+            text = (
+                column[len(layouts.TEXT) :] if column.startswith(layouts.TEXT) else "x"
+            )
+            expected += [column] * len(text.split(separator))
+        # A blank separator is any number of blanks: str.split without an argument.
+        cells = [x.strip() for x in line.split(separator)]
+        extra = cells[len(expected) :]
         if len(cells) < len(expected):
             raise ValueError(
                 f"{where}{len(cells)} columns, but the preset has {len(expected)}."

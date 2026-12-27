@@ -1,7 +1,7 @@
 """What a coordinate file looks like. One layout serves for writing and for reading.
 
 A layout is a dict (see DEFAULTS); its columns are the names in FIELDS or ``text:...``
-for a fixed word. The presets are layouts. No Qt and no RDKit here.
+for a fixed text. The presets are layouts. No Qt and no RDKit here.
 """
 
 #: column: (tag in the window, explanation)
@@ -60,11 +60,6 @@ ALIASES = {
     "torsion": "dihedral",
 }
 TEXT = "text:"
-MARK = "mark:"
-#: Characters that can stand between two columns in place of the usual separator.
-MARKS = ",;:/|=_&"
-#: Characters that enclose columns; the usual separator stays.
-OPENING, CLOSING = "([{<", ")]}>"
 MINUS = "-"
 CARTESIAN = ("x", "y", "z")
 REFERENCES = ("ref1", "ref2", "ref3")
@@ -74,12 +69,17 @@ ELEMENT = ("symbol", "upper", "lower", "label", "number", "charge")
 SIGNED = (*CARTESIAN, "dihedral")
 
 UNITS = {"angstrom": "Å", "bohr": "bohr"}
+#: key: (name in the window, what is written)
 SEPARATORS = {
-    "spaces": "Aligned columns",
-    "space": "One space",
-    "tab": "Tab",
-    "comma": "Comma",
-    "semicolon": "Semicolon",
+    "spaces": ("Aligned columns", "  "),
+    "space": ("One space", " "),
+    "tab": ("Tab", "\t"),
+    "comma": ("Comma ,", ","),
+    "comma_space": ("Comma and space", ", "),
+    "semicolon": ("Semicolon ;", ";"),
+    "colon": ("Colon :", ":"),
+    "slash": ("Slash /", "/"),
+    "bar": ("Vertical bar |", "|"),
 }
 #: The first three atoms of a Z-matrix have no angle or dihedral.
 EMPTY = {"omit": "Left out", "zero": "Written as 0"}
@@ -136,14 +136,8 @@ def tag(column):
     """The name of *column* in the window."""
     if column.startswith(TEXT):
         return f'"{column[len(TEXT) :]}"'
-    if column.startswith(MARK):
-        return column[len(MARK) :]
     negative, name = split(column)
     return ("\u2212" if negative else "") + FIELDS[name][0]
-
-
-def is_mark(text):
-    return len(text) == 1 and text in MARKS + OPENING + CLOSING
 
 
 def _plain(text):
@@ -162,8 +156,6 @@ def typed(text):
     if text.isdecimal():
         return text_column(text)
     negative = text[:1] in ("-", "\u2212")
-    if is_mark(text):
-        return MARK + text
     word = _plain(text)
     names = {**ALIASES}
     for column, (name, _) in FIELDS.items():
@@ -208,11 +200,10 @@ def has_cartesian(columns):
 
 
 def text_column(text):
-    """The column for the fixed word *text*, or None if it is not one word."""
-    text = text.strip()
-    return (
-        TEXT + text if text and not any(c.isspace() or c == "," for c in text) else None
-    )
+    """The column for the fixed *text*, spaces included, or None if it cannot be one."""
+    if not 0 < len(text) <= 200 or not text.replace("\t", " ").isprintable():
+        return None
+    return TEXT + text
 
 
 def is_column(value):
@@ -220,8 +211,6 @@ def is_column(value):
         return False
     if value.startswith(TEXT):
         return text_column(value[len(TEXT) :]) == value
-    if value.startswith(MARK):
-        return is_mark(value[len(MARK) :])
     negative, name = split(value)
     return name in (SIGNED if negative else FIELDS)
 
@@ -263,8 +252,7 @@ def lines_of(text):
 def row_columns(layout, position):
     """[(column, whether it has a value)] in the line of the atom at *position*.
 
-    With "omit", columns without a value are not in the line at all, and neither are
-    the marks that belong to them.
+    With "omit", columns without a value are not in the line at all.
     """
     result, filled = [], True
     for column in layout["columns"]:
@@ -277,20 +265,4 @@ def row_columns(layout, position):
             present = filled or name != "flag"
         if present or layout["empty"] == "zero":
             result.append((column, present))
-        else:
-            result.append((None, False))
-    kept = []
-    for n, (column, present) in enumerate(result):
-        if column is None:
-            continue
-        if column.startswith(MARK):
-            back = column[len(MARK) :] in CLOSING
-            side = result[:n][::-1] if back else result[n + 1 :]
-            # The column that the mark belongs to; at an end of the line there is none.
-            owner = next((x for x in side if not (x[0] or "").startswith(MARK)), None)
-            if owner == (None, False) or (
-                owner is None and any(x[0] is None for x in result)
-            ):
-                continue
-        kept.append((column, present))
-    return kept
+    return result

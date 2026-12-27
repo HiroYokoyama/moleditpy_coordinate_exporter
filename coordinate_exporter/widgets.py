@@ -28,11 +28,11 @@ from . import layout as layouts
 
 _COLUMN = Qt.ItemDataRole.UserRole
 _UNKNOWN = "?:"  # a typed word that is no column; never leaves this module
+#: Qt starts an internal drag only with Move, and a drop must be able to answer Copy.
+_ACTIONS = Qt.DropAction.CopyAction | Qt.DropAction.MoveAction
 _CROSS = 18  # width of the x in a tag
 _INPUT = 150  # least width of the input behind the last tag
-_WORDS = re.compile(
-    r"""\"[^\"]*\"|'[^']*'|[^\s,;:/|=&()\[\]{}<>]+|[,;:/|=&()\[\]{}<>]"""
-)
+_WORDS = re.compile(r"""\"[^\"]*\"|'[^']*'|\S+""")
 HINT = (
     "Drag a tag to move the column. A double click or the minus key changes the sign "
     "of X, Y, Z and Dihedral. \u00d7 or Delete removes a column."
@@ -77,7 +77,7 @@ class _TagDelegate(QStyledItemDelegate):
 
 
 class _TagInput(QLineEdit):
-    """The typing place behind the last tag. A space or a separator ends the word."""
+    """The typing place behind the last tag. A space ends the word."""
 
     def __init__(self, tags):
         super().__init__(tags.viewport())
@@ -107,11 +107,6 @@ class _TagInput(QLineEdit):
             self._tags.remove_last()
         elif char == " " and not in_quotes:
             self.commit()
-        elif (
-            layouts.is_mark(char) and not in_quotes and not (char == "_" and word)
-        ):  # an underscore can be part of a name: ref1_label
-            self.commit()
-            self._tags.add_typed(char)
         else:
             super().keyPressEvent(event)
 
@@ -127,13 +122,13 @@ class TagEdit(QListWidget):
         self.setWrapping(True)
         self.setResizeMode(QListView.ResizeMode.Adjust)
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
-        self.setDefaultDropAction(Qt.DropAction.MoveAction)
         self.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self.setSpacing(1)
         self.setItemDelegate(_TagDelegate(self))
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
         self.setToolTip(HINT)
+        self._crossed = None  # the tag whose x is pressed
         self.input = _TagInput(self)
         self._place_input()
 
@@ -253,12 +248,6 @@ class TagEdit(QListWidget):
                 action.setEnabled(column == "flag" or column not in present)
                 action.triggered.connect(lambda _=False, c=column: self.add(c))
             menu.addSection("Other")
-            marks = menu.addMenu("Separator or bracket")
-            for mark in layouts.MARKS + layouts.OPENING + layouts.CLOSING:
-                action = marks.addAction(mark.replace("&", "&&"))
-                action.triggered.connect(
-                    lambda _=False, c=layouts.MARK + mark: self.add(c)
-                )
             menu.addAction("Fixed text...").triggered.connect(self._add_text)
 
         menu.aboutToShow.connect(refill)
@@ -266,15 +255,13 @@ class TagEdit(QListWidget):
 
     def _add_text(self):
         text, accepted = QInputDialog.getText(
-            self, "Fixed Text", "Word for every line:"
+            self, "Fixed Text", "Text for every line:"
         )
         if not accepted:
             return
         column = layouts.text_column(text)
         if column is None:
-            QMessageBox.information(
-                self, "Fixed Text", "Enter one word without spaces or commas."
-            )
+            QMessageBox.information(self, "Fixed Text", "Enter 1 to 200 characters.")
             return
         self.add(column)
 
@@ -300,7 +287,10 @@ class TagEdit(QListWidget):
 
     def mousePressEvent(self, event):
         super().mousePressEvent(event)
-        if not self.indexAt(event.position().toPoint()).isValid():
+        index = self.indexAt(event.position().toPoint())
+        crossed = index.isValid() and self._on_cross(event, index)
+        self._crossed = index.row() if crossed else None
+        if not index.isValid():
             self.clearSelection()
             self.input.setFocus()
 
@@ -310,7 +300,7 @@ class TagEdit(QListWidget):
         if (
             event.button() == Qt.MouseButton.LeftButton
             and index.isValid()
-            and index.row() == self.currentRow()  # pressed on this tag as well
+            and index.row() == self._crossed  # pressed there as well
             and self._on_cross(event, index)
         ):
             self.remove(index.row())
@@ -340,10 +330,31 @@ class TagEdit(QListWidget):
         else:
             super().keyPressEvent(event)
 
+    def _row_at(self, point):
+        """The place between the tags that *point* is nearest to."""
+        for n in range(self.count()):
+            box = self.visualItemRect(self.item(n))
+            if box.top() > point.y() or (
+                box.bottom() >= point.y() and box.center().x() > point.x()
+            ):
+                return n
+        return self.count()
+
+    def startDrag(self, _actions):
+        super().startDrag(_ACTIONS)
+
     def dropEvent(self, event):
-        before = self._all()
-        super().dropEvent(event)
-        if self._all() != before:
+        if event.source() is not self:
+            event.ignore()
+            return
+        # Not a move for Qt, which would delete the dragged tag afterwards.
+        event.setDropAction(Qt.DropAction.CopyAction)
+        event.accept()
+        old, new = self.currentRow(), self._row_at(event.position().toPoint())
+        new -= new > old
+        if old >= 0 and new != old:
+            self.insertItem(new, self.takeItem(old))
+            self.setCurrentRow(new)
             self._changed()
 
 
@@ -357,8 +368,7 @@ class TagHelp(QDialog):
         hint = QLabel(
             HINT
             + "\n\nNames can also be typed behind the last tag, without spaces and in "
-            "any case. A space or a separator such as , ; : / makes a tag of the word; an "
-            "unknown word becomes a red tag. A double click on a red tag edits it.",
+            "any case. A space makes a tag of the word; an unknown word becomes a red tag. A double click on a red tag edits it.",
             self,
         )
         hint.setWordWrap(True)
@@ -371,17 +381,13 @@ class TagHelp(QDialog):
             if column in layouts.GROUPS:
                 self._row(layouts.GROUPS[column])
             other = [x for x, target in layouts.ALIASES.items() if target == column]
-            sign = f" -{column} changes the sign." if column in layouts.SIGNED else ""
+            sign = f". -{column} changes the sign" if column in layouts.SIGNED else ""
             self._row(name, ", ".join([column, *other]), text + sign)
         self._row("Other")
-        self._row("Fixed text", '"text"  or a number', "The same word in every line")
         self._row(
-            "Separator",
-            " ".join(layouts.MARKS),
-            "Between two columns, in place of the separator chosen below",
-        )
-        self._row(
-            "Bracket", " ".join(layouts.OPENING + layouts.CLOSING), "Around columns"
+            "Fixed text",
+            '"text"  or a number',
+            "The same text in every line; spaces are possible",
         )
         self._row("Lines before and after")
         self._row("Number of atoms", "{count}", "The number of atoms in the file")
@@ -420,6 +426,9 @@ class AtomTable(QTableWidget):
         self.setDragDropMode(QAbstractItemView.DragDropMode.InternalMove)
         self.setDragDropOverwriteMode(False)
         self.setDropIndicatorShown(True)
+
+    def startDrag(self, _actions):
+        super().startDrag(_ACTIONS)
 
     def dropEvent(self, event):
         if event.source() is not self:

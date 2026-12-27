@@ -11,7 +11,7 @@ PLUGIN_DESCRIPTION = (
     "arranged as tags and saved as presets. Reads such files back with the same presets."
 )
 PLUGIN_CATEGORY = "Export"
-PLUGIN_TAGS = ["Export", "XYZ"]
+PLUGIN_TAGS = ["File", "Utility"]
 PLUGIN_DEPENDENCIES = []
 PLUGIN_OPTIONAL_DEPENDENCIES = []
 PLUGIN_SUPPORTED_MOLEDITPY_VERSION = ">=5.0.0, <6.0.0"

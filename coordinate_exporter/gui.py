@@ -143,6 +143,7 @@ class ExporterDialog(QDialog):
         menu = QMenu(sort)
         for text, slot in (
             ("Along Bonds (from the selected atom)", self._sort_bonds),
+            ("Along Bonds, Hydrogens Last", self._sort_backbone),
             ("Hydrogens Behind Their Atom", self._sort_hydrogens),
             (
                 "Hydrogens Last",
@@ -226,7 +227,7 @@ class ExporterDialog(QDialog):
         for key, names in layouts.CHOICES.items():
             combo = QComboBox(self)
             for value, name in names.items():
-                combo.addItem(name, value)
+                combo.addItem(name if isinstance(name, str) else name[0], value)
             combo.activated.connect(self._layout_edited)
             self.choices[key] = combo
         self.decimals = QSpinBox(self)
@@ -540,6 +541,10 @@ class ExporterDialog(QDialog):
         start = chosen[0] if chosen else None
         self._reorder(ordering.along_bonds(self.order, self._z(), self.bonds, start))
 
+    def _sort_backbone(self):
+        self._sort_bonds()
+        self._reorder(ordering.hydrogens_last(self.order, self._z()))
+
     def _sort_hydrogens(self):
         self._reorder(
             ordering.hydrogens_after_parent(self.order, self._z(), self.bonds)
@@ -809,6 +814,7 @@ class ExporterDialog(QDialog):
             self._note(f"{name} was not opened.")
             return False
         self.context.reset_3d_camera()
+        self.atoms = []  # a new molecule: the order of the last one is over
         self.follow_molecule(force=True)
         self._note("\n".join([f"Loaded {name}: {len(atoms)} atoms.", *notes]))
         return True
